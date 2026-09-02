@@ -4,9 +4,9 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from dataset.base import BugLocalizationDataset
 import logging
 import re
-from datasets import load_dataset
+from datasets import load_dataset, load_from_disk
 from dataset.models import BugInstance
-from dataset.utils import get_code_files, calculate_dataset_token_stats, is_code_file, filter_code_paths
+from dataset.utils import get_code_files, calculate_dataset_token_stats, is_code_file, filter_code_paths, get_diff_hunk, parse_line_ranges
 from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ class SWEBench(BugLocalizationDataset):
             logger.warning("GITHUB_TOKEN not found in environment. You may hit rate limits.")
 
         logger.info("Initializing SWEBench dataset")
-        self.dataset_name = "SWEBench"
+        self.dataset_name = "SWE-bench_Verified"
         self._bug_instances = []
         self.data = None
         self.load_data()
@@ -29,12 +29,19 @@ class SWEBench(BugLocalizationDataset):
     
 
     def load_data(self):
-        logger.info("Loading SWEBench dataset from princeton-nlp/SWE-bench...")
+        local_path = os.environ.get("SWEBENCH_LOCAL_PATH")
+        if local_path:
+            logger.info(f"Loading SWE-bench Verified dataset from local disk: {local_path}")
+            self.data = load_from_disk(local_path)
+            logger.info(f"SWE-bench Verified dataset loaded successfully. Total instances: {len(self.data)}")
+            return
+
+        logger.info("Loading SWE-bench Verified dataset from SWE-bench/SWE-bench_Verified...")
         try:
-            self.data = load_dataset('princeton-nlp/SWE-bench', split='test')
-            logger.info(f"SWEBench dataset loaded successfully. Total instances: {len(self.data)}")
+            self.data = load_dataset('SWE-bench/SWE-bench_Verified', split='test')
+            logger.info(f"SWE-bench Verified dataset loaded successfully. Total instances: {len(self.data)}")
         except Exception as e:
-            logger.error(f"Failed to load SWEBench dataset: {e}")
+            logger.error(f"Failed to load SWE-bench Verified dataset: {e}")
             raise
 
     def get_bug_instances(self, sample_size=None, random_sample=False, random_seed=None):
@@ -85,8 +92,8 @@ class SWEBench(BugLocalizationDataset):
             if i % 100 == 0: 
                 logger.debug(f"Processed {i}/{len(bug_instances)} bug instances")
                 
-            temp_id = str(i)
-            
+            temp_id = str(bug.get('instance_id', i))
+
             patch = bug.get('patch', '') # patch contains the code fix on the bug
             modified_files = []
             for line in patch.split('\n'):
@@ -100,12 +107,20 @@ class SWEBench(BugLocalizationDataset):
                 continue
             
             bug['ground_truths'] = modified_files
-            
+
+            line_mappings = {}
+            for path in modified_files:
+                hunk = get_diff_hunk(patch, path)
+                if hunk:
+                    ranges = parse_line_ranges(hunk)
+                    if ranges:
+                        line_mappings[path] = ranges
+
             bug['bug_report'] = bug.get('problem_statement', '')
             code_files = get_code_files(bug['repo'], bug['base_commit'], self.extensions, self.token)
             if 'problem_statement' in bug:
                 del bug['problem_statement']
-            
+
             bug_instance = BugInstance(
                 instance_id=temp_id,
                 repo=bug['repo'],
@@ -115,6 +130,7 @@ class SWEBench(BugLocalizationDataset):
                 ground_truths=bug['ground_truths'],
                 bug_report=bug['bug_report'],
                 code_files=code_files,
+                line_mappings=line_mappings,
             )
             self._bug_instances.append(bug_instance)
         

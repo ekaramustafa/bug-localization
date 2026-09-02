@@ -11,3 +11,22 @@ class DirectorySelectionResponse(BaseModel):
     selected_files: List[str] = []
 
 
+class FileRelevanceJudgment(BaseModel):
+    file: str
+    relevant: bool
+
+
+class RelevanceFeedbackResponse(BaseModel):
+    judgments: List[FileRelevanceJudgment]
+
+
+class ChunkRelevanceJudgment(BaseModel):
+    file: str
+    chunk_index: int
+    relevant: bool
+
+
+class ChunkRelevanceFeedbackResponse(BaseModel):
+    judgments: List[ChunkRelevanceJudgment]
+
+
